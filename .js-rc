@@ -8,9 +8,10 @@ export jsh
 export PATH="$PATH:$HOME/node_modules/.bin"
 export PATH="$PATH:node_modules/.bin"
 
-if which brew &> /dev/null; then
+if command -v brew &> /dev/null; then
   export NVM_DIR=~/.nvm
-  nvm_dir="$(brew --prefix nvm)"
+  # Static `$(brew --prefix nvm)` equivalent (that fork costs ~0.15s)
+  nvm_dir="${HOMEBREW_PREFIX:-/opt/homebrew}/opt/nvm"
   if [ -d "$nvm_dir" ]; then
     . "$nvm_dir/nvm.sh"
   fi
@@ -322,5 +323,5 @@ defn yxjr yq -p=xml -oj -r
 
 # pds (pnpm-dep-source) shell aliases
 if command -v pds &>/dev/null; then
-  eval "$(pds shell-integration)"
+  eval_cached pds pds shell-integration
 fi
