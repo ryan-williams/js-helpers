@@ -325,3 +325,11 @@ defn yxjr yq -p=xml -oj -r
 if command -v pds &>/dev/null; then
   eval_cached pds pds shell-integration
 fi
+
+# Playwright: `playwright install` must run under Node ≤22 (extract-zip hangs on
+# Node ≥23). See `pw-install` in this dir.
+defn pwi pw-install
+
+# Set Worker secrets from eponymous env vars, non-interactively. See
+# `wrangler-secrets` in this dir. e.g. `wsec -c cfw/x/wrangler.toml FOO BAR`.
+defn wsec wrangler-secrets

@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+#
+# Run `playwright install` under a Node version whose bundled zip extractor works.
+#
+# Playwright vendors `extract-zip`, which hangs on Node ≥23 (verified 2026-08-28 on
+# Node 26.7.0, macOS/arm64): the browser zip downloads fine, then extraction stalls
+# at 0% CPU after ~2 files, forever. The zip *reader* (yauzl) is fine — 196MB in
+# 0.5s — so it's extract-zip's write path. Reproduced on playwright-core 1.58.2 and
+# 1.59.1, in a clean PLAYWRIGHT_BROWSERS_PATH, so upgrading Playwright does not fix
+# it. Node 22 extracts the same zip in 0.7s.
+#
+# The failure is quiet and self-perpetuating: a hung extraction leaves a browser dir
+# with no INSTALLATION_COMPLETE marker, and Playwright's GC (`_deleteStaleBrowsers`)
+# deletes unmarked dirs on the *next* install — so builds appear to vanish at random
+# and each retry re-downloads. Hence the post-install marker check below.
+#
+# Usage:  pw-install [chromium|firefox|webkit|...]   # args forwarded to `playwright install`
+#         PW_NODE=/path/to/node pw-install           # override the Node used
+#
+set -euo pipefail
+
+err() { echo "$@" >&2; }
+
+# Highest installed Node with major ≤22, unless PW_NODE overrides.
+find_node() {
+    [ -n "${PW_NODE:-}" ] && { echo "$PW_NODE"; return; }
+    local best="" best_major=0 v major bin
+    for bin in "$HOME"/.nvm/versions/node/v*/bin/node; do
+        [ -x "$bin" ] || continue
+        v="$("$bin" --version)"          # v22.23.1
+        major="${v#v}"; major="${major%%.*}"
+        if [ "$major" -le 22 ] && [ "$major" -gt "$best_major" ]; then
+            best="$bin"; best_major="$major"
+        fi
+    done
+    echo "$best"
+}
+
+node_bin="$(find_node)"
+if [ -z "$node_bin" ]; then
+    err "pw-install: no Node ≤22 found under ~/.nvm/versions/node."
+    err "  Playwright's extractor hangs on Node ≥23; install one with:  nvm install 22"
+    err "  Or set PW_NODE=/path/to/node to override."
+    exit 1
+fi
+
+# Prefer the project-local CLI so the browser revision matches this repo's Playwright.
+if [ -x node_modules/.bin/playwright ]; then
+    pw=(node_modules/.bin/playwright)
+elif command -v pnpm &>/dev/null && [ -f package.json ]; then
+    pw=(pnpm exec playwright)
+else
+    err "pw-install: no local Playwright found; run from a project root."
+    exit 1
+fi
+
+err "pw-install: using $("$node_bin" --version) ($node_bin)"
+PATH="$(dirname "$node_bin"):$PATH" "${pw[@]}" install "$@"
+status=$?
+
+# A hung or killed extraction leaves an unmarked dir that the next install silently
+# deletes. Surface that here rather than at the next confusing "Executable doesn't exist".
+registry="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/Library/Caches/ms-playwright}"
+if [ -d "$registry" ]; then
+    incomplete=()
+    for d in "$registry"/*/; do
+        case "$(basename "$d")" in .links|__dirlock) continue ;; esac
+        [ -f "$d/INSTALLATION_COMPLETE" ] || incomplete+=("$(basename "$d")")
+    done
+    if [ "${#incomplete[@]}" -gt 0 ]; then
+        err ""
+        err "pw-install: WARNING — no INSTALLATION_COMPLETE marker in: ${incomplete[*]}"
+        err "  These are half-installed and the next \`playwright install\` will delete them."
+    fi
+fi
+
+exit $status
